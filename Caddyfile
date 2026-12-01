@@ -1,0 +1,20 @@
+# Proxy HTTPS delante de NetAgent.
+# NETAGENT_HOST (en .env) es la IP o el nombre con el que abres el panel, ej. 192.168.2.50 o netagent.local.
+#
+# "tls internal" usa una CA local de Caddy (certificado autofirmado). Para que el navegador confíe en él,
+# instala la CA raíz en tu equipo (ver README). Si usas un dominio público con DNS real, puedes quitar
+# "tls internal" y Caddy obtendrá un certificado de Let's Encrypt automáticamente.
+
+{$NETAGENT_HOST} {
+	tls internal
+
+	reverse_proxy netagent:8080 {
+		# Necesario para que el chat (Server-Sent Events) llegue en vivo
+		flush_interval -1
+	}
+
+	header {
+		Strict-Transport-Security "max-age=31536000"
+		-Server
+	}
+}

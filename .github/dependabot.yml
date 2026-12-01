@@ -1,0 +1,17 @@
+# Dependabot abre pull requests cuando hay versiones nuevas o parches de seguridad.
+version: 2
+updates:
+  - package-ecosystem: pip          # requirements.txt (regenera los hashes)
+    directory: /
+    schedule: { interval: weekly }
+    groups:
+      dependencias-python: { patterns: ["*"] }
+  - package-ecosystem: docker       # digests de python y caddy (Dockerfile)
+    directory: /
+    schedule: { interval: weekly }
+  - package-ecosystem: docker-compose
+    directory: /
+    schedule: { interval: weekly }
+  - package-ecosystem: github-actions
+    directory: /
+    schedule: { interval: weekly }

@@ -1,0 +1,5 @@
+# Finales de línea Linux (LF) en todo el repositorio: los scripts, el Dockerfile y el Caddyfile
+# se ejecutan en la VM Linux aunque se clone el proyecto desde Windows.
+* text=auto eol=lf
+*.png binary
+*.jpg binary

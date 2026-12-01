@@ -1,0 +1,229 @@
+<!doctype html>
+<html lang="es">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>NetAgent</title>
+  <link rel="stylesheet" href="/static/style.css">
+</head>
+<body>
+  <!-- Acceso: contraseña → segundo factor (o enrolamiento) → cambio de contraseña obligatorio -->
+  <section id="login-view" class="login hidden">
+    <form id="login-form" class="login-card step" data-step="password">
+      <div class="brand"><span class="logo">◈</span> NetAgent</div>
+      <p class="muted">Panel de red con agente de IA</p>
+      <label>Usuario <input name="username" autocomplete="username" required></label>
+      <label>Contraseña <input name="password" type="password" autocomplete="current-password" required></label>
+      <button type="submit" class="primary">Entrar</button>
+      <p class="error"></p>
+    </form>
+
+    <form id="mfa-form" class="login-card step hidden" data-step="mfa">
+      <div class="brand"><span class="logo">◈</span> Segundo factor</div>
+      <p class="muted">Escribe el código de 6 dígitos de tu app de autenticación.</p>
+      <label>Código <input name="code" inputmode="numeric" autocomplete="one-time-code" maxlength="6" required></label>
+      <button type="submit" class="primary">Verificar</button>
+      <button type="button" class="ghost cancel-login">Cancelar</button>
+      <p class="error"></p>
+    </form>
+
+    <form id="mfa-setup-form" class="login-card step hidden" data-step="mfa_setup">
+      <div class="brand"><span class="logo">◈</span> Configura el segundo factor</div>
+      <p class="muted">Es obligatorio. Escanea el código con Google Authenticator, Microsoft Authenticator,
+        1Password u otra app TOTP, y escribe el código que muestre.</p>
+      <img id="mfa-qr" class="qr" alt="Código QR para la app de autenticación">
+      <p class="small muted">¿No puedes escanear? Clave manual: <code id="mfa-secret"></code></p>
+      <label>Código <input name="code" inputmode="numeric" autocomplete="one-time-code" maxlength="6" required></label>
+      <button type="submit" class="primary">Activar</button>
+      <button type="button" class="ghost cancel-login">Cancelar</button>
+      <p class="error"></p>
+    </form>
+
+    <form id="password-form" class="login-card step hidden" data-step="password_change">
+      <div class="brand"><span class="logo">◈</span> Cambia tu contraseña</div>
+      <p class="muted">Un administrador te asignó una contraseña temporal. Elige una nueva (mínimo 12 caracteres).</p>
+      <label>Contraseña actual <input name="current" type="password" autocomplete="current-password" required></label>
+      <label>Nueva contraseña <input name="new" type="password" autocomplete="new-password" minlength="12" required></label>
+      <button type="submit" class="primary">Guardar</button>
+      <p class="error"></p>
+    </form>
+  </section>
+
+  <!-- App -->
+  <div id="app-view" class="app hidden">
+    <header class="topbar">
+      <div class="brand"><span class="logo">◈</span> NetAgent</div>
+      <nav class="tabs">
+        <button class="tab active" data-tab="devices">Equipos</button>
+        <button class="tab" data-tab="approvals">Aprobaciones <span id="approvals-badge" class="count hidden">0</span></button>
+        <button class="tab" data-tab="compliance">Cumplimiento <span id="health-badge" class="count hidden">0</span></button>
+        <button class="tab" data-tab="audit">Auditoría</button>
+        <button class="tab role-admin" data-tab="users">Usuarios</button>
+      </nav>
+      <div class="topbar-right">
+        <span id="usage-label" class="usage small role-operator" title="Gasto estimado de la API de Claude"></span>
+        <span id="user-label" class="muted small"></span>
+        <button id="change-password" class="ghost small">Contraseña</button>
+        <button id="logout" class="ghost">Salir</button>
+      </div>
+    </header>
+
+    <main class="layout">
+      <section class="panel main-panel">
+        <!-- Equipos -->
+        <div id="tab-devices" class="tab-content">
+          <div class="panel-header">
+            <div class="stats">
+              <div class="stat"><span id="stat-total">0</span><small>equipos</small></div>
+              <div class="stat ok"><span id="stat-online">0</span><small>en línea</small></div>
+              <div class="stat bad"><span id="stat-offline">0</span><small>sin respuesta</small></div>
+            </div>
+            <div class="actions">
+              <button id="refresh" class="ghost">↻ Actualizar</button>
+              <button id="add-device" class="primary role-admin">+ Agregar equipo</button>
+            </div>
+          </div>
+          <table class="devices">
+            <thead><tr><th></th><th>Nombre</th><th>Marca / versión</th><th>Dirección</th><th>Sitio</th><th>Latencia</th><th>Salud</th><th></th></tr></thead>
+            <tbody id="device-rows"></tbody>
+          </table>
+          <p id="empty-devices" class="empty hidden">Aún no hay equipos.</p>
+        </div>
+
+        <!-- Aprobaciones -->
+        <div id="tab-approvals" class="tab-content hidden">
+          <div class="panel-header"><h2>Solicitudes pendientes</h2><span id="four-eyes-note" class="muted small"></span></div>
+          <div id="approval-list" class="approval-list"></div>
+        </div>
+
+        <!-- Cumplimiento -->
+        <div id="tab-compliance" class="tab-content hidden">
+          <div class="panel-header">
+            <div>
+              <h2>Salud y cumplimiento</h2>
+              <div id="health-meta" class="small muted"></div>
+            </div>
+            <button id="run-health" class="primary role-approver">Revisar ahora</button>
+          </div>
+          <div id="health-list" class="health-list"></div>
+        </div>
+
+        <!-- Auditoría -->
+        <div id="tab-audit" class="tab-content hidden">
+          <div class="panel-header">
+            <h2>Bitácora de auditoría</h2>
+            <div class="actions"><span id="audit-integrity" class="badge"></span><button id="refresh-audit" class="ghost">↻ Actualizar</button></div>
+          </div>
+          <table class="audit">
+            <thead><tr><th>Fecha</th><th>Usuario</th><th>Objetivo</th><th>Acción</th><th>Detalle</th><th>Resultado</th></tr></thead>
+            <tbody id="audit-rows"></tbody>
+          </table>
+        </div>
+
+        <!-- Usuarios -->
+        <div id="tab-users" class="tab-content hidden">
+          <div class="panel-header"><h2>Usuarios y roles</h2><button id="add-user" class="primary">+ Nuevo usuario</button></div>
+          <table class="users">
+            <thead><tr><th>Usuario</th><th>Rol</th><th>MFA</th><th>Estado</th><th>Gasto hoy</th><th>Límite diario</th><th></th></tr></thead>
+            <tbody id="user-rows"></tbody>
+          </table>
+          <div class="budget-panel">
+            <h3>Límites de gasto de la API <span class="muted small">(US$, estimados; 0 = sin límite; vacío = heredado)</span></h3>
+            <div class="budget-grid" id="role-limits"></div>
+            <label class="monthly">Límite mensual para todos <input type="number" min="0" step="1" id="monthly-limit"></label>
+            <p id="budget-stats" class="small muted"></p>
+            <p class="small muted">El límite de un usuario manda sobre el de su rol, y el del rol sobre el valor por defecto
+              (<code>DAILY_BUDGET_USD_PER_USER</code>). Configura también un límite en la consola de Anthropic como respaldo.</p>
+          </div>
+          <div class="role-help small muted">
+            <b>Lector</b>: ve equipos y auditoría · <b>Operador</b>: usa el agente y propone cambios ·
+            <b>Aprobador</b>: aprueba cambios de otros y descarga respaldos · <b>Administrador</b>: usuarios e inventario.
+          </div>
+        </div>
+      </section>
+
+      <!-- Chat -->
+      <aside id="chat-panel" class="panel chat-panel role-operator">
+        <div class="panel-header">
+          <h2>Agente</h2>
+          <button id="chat-reset" class="ghost small">Nueva conversación</button>
+        </div>
+        <div id="agent-banner" class="agent-banner hidden" role="status"></div>
+        <div id="chat-log" class="chat-log">
+          <div class="msg agent intro">
+            Hola, soy tu agente de red. Puedo revisar el estado de tus equipos, ejecutar comandos de diagnóstico
+            y proponer cambios (que un aprobador autoriza). Prueba con:
+            <div class="suggestions">
+              <button class="chip">Revisa el estado de todos mis equipos</button>
+              <button class="chip">¿Qué interfaces están caídas?</button>
+              <button class="chip">Haz una auditoría de seguridad de la configuración</button>
+            </div>
+          </div>
+        </div>
+        <form id="chat-form" class="chat-form">
+          <textarea id="chat-input" rows="2" placeholder="Pregunta algo sobre tu red…" required></textarea>
+          <button type="submit" class="primary" id="chat-send">Enviar</button>
+        </form>
+      </aside>
+    </main>
+  </div>
+
+  <!-- Modal de equipo -->
+  <dialog id="device-dialog">
+    <form id="device-form" method="dialog" class="device-form">
+      <h2 id="device-dialog-title">Agregar equipo</h2>
+      <div class="grid">
+        <label>Nombre <input name="name" required pattern="[\w.\-]+" placeholder="router-principal"></label>
+        <label>Marca / sistema <select name="vendor" id="vendor-select" required></select></label>
+        <label>IP o hostname <input name="host" required placeholder="192.168.1.1"></label>
+        <label>Puerto SSH <input name="port" type="number" value="22" min="1" max="65535"></label>
+        <label>Usuario <input name="username" required autocomplete="off"></label>
+        <label>Contraseña <input name="password" type="password" autocomplete="new-password"></label>
+        <label>Enable / secret <small class="muted">(opcional)</small><input name="secret" type="password" autocomplete="new-password"></label>
+        <label>Sitio <input name="site" placeholder="Oficina central"></label>
+      </div>
+      <label>Notas <input name="notes" placeholder="Ej. router de borde, ISP Telmex"></label>
+      <p class="muted small">🔒 Las contraseñas se guardan cifradas y nunca se muestran ni se envían al modelo.</p>
+      <p class="error"></p>
+      <div class="dialog-actions">
+        <button type="button" class="ghost close-dialog">Cancelar</button>
+        <button type="submit" class="primary">Guardar</button>
+      </div>
+    </form>
+  </dialog>
+
+  <!-- Modal de usuario -->
+  <dialog id="user-dialog">
+    <form id="user-form" method="dialog" class="device-form">
+      <h2>Nuevo usuario</h2>
+      <div class="grid">
+        <label>Usuario <input name="username" required pattern="[a-zA-Z0-9._\-]{3,32}"></label>
+        <label>Rol <select name="role" id="role-select" required></select></label>
+      </div>
+      <label>Contraseña temporal <input name="password" type="password" minlength="12" autocomplete="new-password" required></label>
+      <p class="muted small">Deberá cambiarla y configurar el segundo factor en su primer inicio de sesión.</p>
+      <p class="error"></p>
+      <div class="dialog-actions">
+        <button type="button" class="ghost close-dialog">Cancelar</button>
+        <button type="submit" class="primary">Crear</button>
+      </div>
+    </form>
+  </dialog>
+
+  <!-- Modal de contraseña (propia o restablecer de otro usuario) -->
+  <dialog id="pw-dialog">
+    <form id="pw-form" method="dialog" class="device-form">
+      <h2 id="pw-title">Cambiar contraseña</h2>
+      <label id="pw-current-label">Contraseña actual <input name="current" type="password" autocomplete="current-password"></label>
+      <label>Nueva contraseña <input name="new" type="password" minlength="12" autocomplete="new-password" required></label>
+      <p class="error"></p>
+      <div class="dialog-actions">
+        <button type="button" class="ghost close-dialog">Cancelar</button>
+        <button type="submit" class="primary">Guardar</button>
+      </div>
+    </form>
+  </dialog>
+
+  <script src="/static/app.js"></script>
+</body>
+</html>

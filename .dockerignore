@@ -1,0 +1,13 @@
+.venv
+data
+.env
+__pycache__
+*.pyc
+.git
+caddy_data
+caddy_config
+tests
+secrets
+scripts
+.github
+requirements.in

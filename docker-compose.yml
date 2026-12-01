@@ -1,0 +1,72 @@
+# Endurecimiento aplicado a ambos contenedores:
+#   - cap_drop: ALL            -> sin capacidades del kernel (salvo la mínima imprescindible)
+#   - no-new-privileges        -> ningún proceso puede ganar privilegios (setuid, file caps)
+#   - read_only                -> sistema de archivos de solo lectura; solo se escribe en volúmenes y /tmp
+#   - límites de memoria, CPU y procesos -> un fallo o abuso no tumba la VM
+#   - logs rotados             -> no llenan el disco
+x-hardening: &hardening
+  restart: unless-stopped
+  read_only: true
+  security_opt:
+    - no-new-privileges:true
+  cap_drop:
+    - ALL
+  tmpfs:
+    - /tmp:size=64m,mode=1777
+  logging:
+    driver: json-file
+    options:
+      max-size: "10m"
+      max-file: "5"
+
+services:
+  # Proxy HTTPS: es lo único expuesto a la red.
+  caddy:
+    <<: *hardening
+    # Imagen fijada por digest (Dependabot propone actualizaciones).
+    image: caddy:2-alpine@sha256:003a97808e781aa9f7e75cc2f43d34d461099031faf5e20faefb9f61126836f0
+    container_name: netagent-caddy
+    env_file: .env
+    cap_add:
+      - NET_BIND_SERVICE   # única capacidad: escuchar en los puertos 80 y 443
+    ports:
+      - "443:443"
+      - "80:80"   # solo redirige a HTTPS
+    volumes:
+      - ./Caddyfile:/etc/caddy/Caddyfile:ro
+      - ./caddy_data:/data      # CA local y certificados
+      - ./caddy_config:/config
+    mem_limit: 256m
+    cpus: 0.5
+    pids_limit: 100
+    depends_on:
+      - netagent
+
+  netagent:
+    <<: *hardening
+    build: .
+    image: netagent:latest
+    container_name: netagent
+    env_file: .env
+    environment:
+      COOKIE_SECURE: "true"   # la cookie de sesión solo viaja por HTTPS
+      # La llave de cifrado del inventario llega como Docker secret, separada de ./data
+      SECRET_KEY_FILE: /run/secrets/netagent_key
+    secrets:
+      - netagent_key
+    # Sin "ports": el panel NO se publica directamente; solo Caddy llega a él por la red interna de Docker.
+    expose:
+      - "8080"
+    volumes:
+      - ./data:/data
+    # ping sin privilegios: sockets ICMP "datagram" permitidos para cualquier grupo. Así no hace falta
+    # la capacidad NET_RAW (cap_drop: ALL se mantiene completo).
+    sysctls:
+      - net.ipv4.ping_group_range=0 2147483647
+    mem_limit: 1g
+    cpus: 1.0
+    pids_limit: 256
+
+secrets:
+  netagent_key:
+    file: ./secrets/netagent.key   # créala con ./scripts/init-secrets.sh
