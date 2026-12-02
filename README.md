@@ -87,9 +87,22 @@ en la pestaña *Usuarios*.
 
 > **¿Todavía no tienes API key de Anthropic?** NetAgent funciona igual como **inventario y monitor de
 > disponibilidad** (equipos, estado en línea, latencia, usuarios, auditoría). El panel del agente muestra
-> "Agente sin configurar" con las instrucciones y desactiva el chat. Cuando tengas la key, ponla en
-> `ANTHROPIC_API_KEY` y reinicia con `docker compose up -d`. Si la API rechaza la key (revocada o de otro
-> workspace), el panel lo indica, deja de intentarlo y lo registra en la auditoría.
+> "Agente sin configurar" y desactiva el chat. Cuando tengas la key, configúrala **desde el panel**:
+> *Usuarios → Agente de IA → Configurar API key* (o el botón del aviso en el chat). Se aplica al instante,
+> sin reiniciar. Si la API rechaza la key (revocada o de otro workspace), el panel lo indica, deja de
+> intentarlo y lo registra en la auditoría.
+
+### API key de Anthropic desde el panel
+
+Solo un **administrador** puede configurarla, y debe confirmar su contraseña para guardarla o quitarla.
+
+- **Se verifica con Anthropic antes de guardarla**, listando los modelos, una llamada que no consume
+  tokens. Si la key no sirve, se rechaza y no se guarda.
+- **Se guarda cifrada** con la llave maestra (la misma que protege las contraseñas de los equipos) y
+  **nunca se vuelve a mostrar completa**: el panel solo enseña `sk-ant-…abcd`.
+- **Queda en la auditoría** quién la configuró, la cambió o la quitó, sin el valor.
+- **Tiene prioridad** sobre `ANTHROPIC_API_KEY` de `.env`. Si la quitas del panel, NetAgent vuelve a usar la
+  de `.env`, si existe.
 
 El panel solo se sirve por **HTTPS** a través de Caddy, que es el único contenedor expuesto a la red.
 El certificado lo emite una CA local de Caddy, así que la primera vez el navegador mostrará una advertencia.
@@ -261,8 +274,8 @@ después de que apruebes el cambio**. En el panel y en la bitácora se guardan l
 
 | Técnica | Qué ahorra |
 |---|---|
-| Caché de prompts | El prompt del sistema, las herramientas y el historial se guardan en caché. Releerlos cuesta ~5 % del precio normal en Opus 5.5 |
-| Limpieza de contexto en el servidor | En conversaciones largas (más de 40 000 tokens), el servidor borra las salidas de herramientas antiguas antes de que el modelo las lea, y conserva las 6 más recientes y los cambios de configuración. Se hace en el servidor y no editando el historial, porque Opus 5.5 descarta su razonamiento si el historial se modifica |
+| Caché de prompts | El prompt del sistema, las herramientas y el historial se guardan en caché. Releerlos cuesta ~5 % del precio normal en Sonnet 5.5 y Opus 5.5 |
+| Limpieza de contexto en el servidor | En conversaciones largas (más de 40 000 tokens), el servidor borra las salidas de herramientas antiguas antes de que el modelo las lea, y conserva las 6 más recientes y los cambios de configuración. Se hace en el servidor y no editando el historial, porque los modelos actuales descartan su razonamiento si el historial se modifica |
 | Presupuesto por pregunta | El modelo sabe cuántos tokens le quedan (60 000 por defecto) y cierra con un resumen en vez de cortarse. Si al usuario le queda poco presupuesto diario, se reduce automáticamente |
 | Filtros en los comandos | El agente pide solo lo necesario (`\| section`, `\| include`) en vez de configuraciones completas, y las salidas se recortan a ~12 000 caracteres |
 | Esfuerzo `medium` y máximo 30 pasos | Evita razonar de más en preguntas simples y bucles sin fin |
@@ -270,9 +283,11 @@ después de que apruebes el cambio**. En el panel y en la bitácora se guardan l
 El panel mide la **tasa de aciertos de caché** (pestaña *Usuarios* y el indicador de uso). Más alta significa
 más barato; en conversaciones largas lo normal es más del 70 %. Si se queda baja, algo está invalidando la caché.
 
-**¿Opus 5.5 o Sonnet 5.5?** NetAgent usa Opus 5.5 (US$4/US$20 por millón de tokens de entrada/salida).
-Sonnet 5.5 cuesta la mitad y probablemente basta para el diagnóstico rutinario, pero conviene medirlo con
-15–20 preguntas típicas tuyas antes de cambiar `MODEL` en `.env`.
+**¿Qué modelo usar?** NetAgent usa por defecto **Sonnet 5.5** (US$2/US$10 por millón de tokens de
+entrada/salida), con buen equilibrio entre costo y calidad. Para diagnósticos complejos puedes subir a
+**Opus 5.5** (US$4/US$20). **Haiku 5.5** (US$0.10/US$0.50) es mucho más barato, pero comete más errores en
+troubleshooting largo y no tiene reintento automático en otro modelo cuando rechaza una petición. Se cambia
+con `MODEL` en `.env` y luego `docker compose up -d`.
 
 ### Límites de gasto en tres capas
 
@@ -372,6 +387,7 @@ python tests/test_auth.py       # usuarios, roles, MFA, sesiones, cuatro ojos y 
 python tests/test_budget.py     # límites de gasto de la API (diario por usuario y mensual)
 python tests/test_agent_status.py # sin API key, API key inválida (401) y API key válida
 python tests/test_change_safety.py # verificación y reversión automática, cambios externos/sin guardar, cumplimiento
+python tests/test_settings.py    # API key desde el panel: solo admin, verificación, cifrado, prioridad sobre .env
 ```
 
 Si descubres un formato de configuración que se filtra, agrégalo primero a `tests/test_privacy.py`.
@@ -381,7 +397,7 @@ Si descubres un formato de configuración que se filtra, agrégalo primero a `te
 | Variable | Por defecto | Descripción |
 |---|---|---|
 | `ANTHROPIC_API_KEY` | — | API key de Claude (platform.claude.com) |
-| `MODEL` | `claude-opus-5-5` | Modelo. `claude-sonnet-5-5` es más económico |
+| `MODEL` | `claude-sonnet-5-5` | Modelo: `claude-sonnet-5-5`, `claude-opus-5-5` (más capaz) o `claude-haiku-5-5` (más barato) |
 | `EFFORT` | `medium` | Profundidad de razonamiento: `low` a `max` |
 | `NETAGENT_HOST` | — | IP o nombre con el que abres el panel por HTTPS (certificado de Caddy) |
 | `ADMIN_USER` / `ADMIN_PASSWORD` | `admin` / — | Primer administrador (solo si no hay usuarios todavía) |
@@ -421,6 +437,7 @@ app/
   main.py         ← servidor web (FastAPI): login, usuarios, inventario, chat, aprobaciones, auditoría
   auth.py         ← usuarios, roles, contraseñas (scrypt), MFA TOTP y sesiones del lado del servidor
   approvals.py    ← aprobaciones compartidas entre usuarios (regla de cuatro ojos)
+  settings.py     ← ajustes sensibles cifrados (API key de Anthropic configurada desde el panel)
   audit.py        ← bitácora firmada y encadenada, verificación y reenvío a syslog
   agent.py        ← agente de Claude (Tool Runner) y herramientas de equipos
   devices.py      ← SSH multimarca (Netmiko), validación de solo lectura, TOFU, auditoría

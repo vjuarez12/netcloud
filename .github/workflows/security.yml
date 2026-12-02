@@ -26,7 +26,7 @@ jobs:
         env:
           PYTHONIOENCODING: utf-8
         run: |
-          for t in privacy readonly security ssh auth budget agent_status change_safety; do
+          for t in privacy readonly security ssh auth budget agent_status change_safety settings; do
             echo "::group::tests/test_$t.py"
             python tests/test_$t.py
             echo "::endgroup::"

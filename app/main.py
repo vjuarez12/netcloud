@@ -13,12 +13,15 @@ from pydantic import BaseModel, Field
 from starlette.middleware.sessions import SessionMiddleware
 
 from app import approvals, audit, auth, config, db, devices, scheduler, usage
+from app import agent as agent_module
+from app import settings
 from app.agent import ChatSession, agent_status
 
 db.init_db()
 auth.init_users()
 usage.init_usage()
 scheduler.init_health()
+settings.init_settings()
 if os.getenv("NETAGENT_DISABLE_SCHEDULER") != "1":
     scheduler.start()  # revisión diaria de solo lectura (respaldos, cambios externos, cumplimiento)
 STATIC = Path(__file__).parent / "static"
@@ -235,6 +238,68 @@ def me(s: auth.Session = Depends(any_session)):
 @app.get("/api/agent/status")
 def get_agent_status(_: auth.Session = Depends(require("viewer"))):
     return agent_status()
+
+
+# ---------- API key de Anthropic desde el panel (solo admin) ----------
+
+
+class AnthropicKeyIn(BaseModel):
+    api_key: str = Field(max_length=300)
+    password: str = Field(max_length=256)  # se vuelve a pedir la contraseña: es una credencial de pago
+
+
+class PasswordConfirm(BaseModel):
+    password: str = Field(max_length=256)
+
+
+def _confirm_password(s: auth.Session, password: str, request: Request) -> None:
+    ukey = "u:" + s.username.lower()
+    if _too_many(_ip(request), ukey):
+        raise HTTPException(429, "Demasiados intentos fallidos. Espera 5 minutos.")
+    if auth.authenticate(s.username, password) is None:
+        _fail(_ip(request), ukey)
+        audit.record(s.username, "confirmacion-contraseña-fallida", "api-key", ok=False)
+        raise HTTPException(401, "La contraseña no es correcta.")
+
+
+@app.get("/api/settings/anthropic")
+def get_anthropic_key(_: auth.Session = Depends(require("admin"))):
+    stored = settings.info(settings.ANTHROPIC_KEY)
+    return {"source": agent_module.credential_source(), "panel": stored, "status": agent_status()["status"]}
+
+
+@app.put("/api/settings/anthropic")
+def set_anthropic_key(body: AnthropicKeyIn, request: Request, s: auth.Session = Depends(require("admin"))):
+    _confirm_password(s, body.password, request)
+    key = body.api_key.strip()
+    if not settings.valid_anthropic_key_format(key):
+        raise HTTPException(400, "Eso no parece una API key de Anthropic (debe empezar por 'sk-ant-').")
+    # Verificación sin costo: listar modelos no consume tokens.
+    try:
+        import anthropic
+        anthropic.Anthropic(api_key=key, max_retries=0, timeout=15).models.list(limit=1)
+    except anthropic.AuthenticationError:
+        audit.record(s.username, "api-key-rechazada", "anthropic", ok=False, detail=settings.mask(key))
+        raise HTTPException(400, "Anthropic rechazó esa API key (no es válida o fue revocada).")
+    except anthropic.PermissionDeniedError:
+        raise HTTPException(400, "La API key no tiene permiso para usar la API (revisa el workspace en la consola).")
+    except anthropic.APIConnectionError:
+        raise HTTPException(502, "No se pudo contactar con la API de Anthropic para verificar la key. "
+                                 "Revisa la salida a internet de la VM.")
+    settings.set_secret(settings.ANTHROPIC_KEY, key, s.username)
+    agent_module.reset_credential_problem()
+    audit.record(s.username, "api-key-configurada", "anthropic", detail=settings.mask(key))
+    return get_anthropic_key(s)
+
+
+@app.delete("/api/settings/anthropic")
+def delete_anthropic_key(body: PasswordConfirm, request: Request, s: auth.Session = Depends(require("admin"))):
+    _confirm_password(s, body.password, request)
+    if not settings.delete_secret(settings.ANTHROPIC_KEY):
+        raise HTTPException(404, "No hay una API key configurada desde el panel.")
+    agent_module.reset_credential_problem()
+    audit.record(s.username, "api-key-eliminada", "anthropic")
+    return get_anthropic_key(s)
 
 
 # ---------- usuarios (solo admin) ----------

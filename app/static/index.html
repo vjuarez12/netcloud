@@ -127,6 +127,16 @@
             <thead><tr><th>Usuario</th><th>Rol</th><th>MFA</th><th>Estado</th><th>Gasto hoy</th><th>Límite diario</th><th></th></tr></thead>
             <tbody id="user-rows"></tbody>
           </table>
+          <div class="budget-panel" id="ai-settings">
+            <h3>Agente de IA (API de Anthropic)</h3>
+            <p id="ai-key-status" class="small"></p>
+            <div class="actions">
+              <button id="ai-key-set" class="primary small">Configurar API key</button>
+              <button id="ai-key-del" class="ghost small danger hidden">Quitar la del panel</button>
+            </div>
+            <p class="small muted">La key se verifica con Anthropic antes de guardarla, se guarda cifrada y nunca se vuelve
+              a mostrar completa. La del panel tiene prioridad sobre <code>ANTHROPIC_API_KEY</code> de <code>.env</code>.</p>
+          </div>
           <div class="budget-panel">
             <h3>Límites de gasto de la API <span class="muted small">(US$, estimados; 0 = sin límite; vacío = heredado)</span></h3>
             <div class="budget-grid" id="role-limits"></div>
@@ -220,6 +230,23 @@
       <div class="dialog-actions">
         <button type="button" class="ghost close-dialog">Cancelar</button>
         <button type="submit" class="primary">Guardar</button>
+      </div>
+    </form>
+  </dialog>
+
+  <!-- Modal de API key de Anthropic -->
+  <dialog id="ai-key-dialog">
+    <form id="ai-key-form" method="dialog" class="device-form">
+      <h2 id="ai-key-title">Configurar API key de Anthropic</h2>
+      <label id="ai-key-label">API key <input name="api_key" type="password" autocomplete="off" spellcheck="false"
+        placeholder="sk-ant-…"></label>
+      <p id="ai-key-help" class="small muted">Créala en <b>platform.claude.com</b>, idealmente en un workspace dedicado
+        a NetAgent con límite de gasto.</p>
+      <label>Tu contraseña de NetAgent (confirmación) <input name="password" type="password" autocomplete="current-password" required></label>
+      <p class="error"></p>
+      <div class="dialog-actions">
+        <button type="button" class="ghost close-dialog">Cancelar</button>
+        <button type="submit" class="primary" id="ai-key-submit">Verificar y guardar</button>
       </div>
     </form>
   </dialog>

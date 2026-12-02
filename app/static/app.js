@@ -190,15 +190,13 @@ function applyAgentStatus(st) {
   banner.classList.toggle("hidden", agentReady);
   if (!agentReady) {
     const howTo = can("admin")
-      ? st.status === "missing"
-        ? `Para activarlo: crea una API key en <b>platform.claude.com</b> (idealmente en un workspace dedicado con límite de
-           gasto), ponla en <code>ANTHROPIC_API_KEY</code> del archivo <code>.env</code> y reinicia con
-           <code>docker compose up -d</code>.`
-        : `Revisa <code>ANTHROPIC_API_KEY</code> en <code>.env</code> (pudo ser revocada o pertenecer a otro workspace) y reinicia
-           con <code>docker compose up -d</code>.`
+      ? `${st.status === "missing" ? "Crea una API key en <b>platform.claude.com</b> (idealmente en un workspace dedicado con límite de gasto) y configúrala aquí mismo."
+           : "La key actual fue rechazada (revocada o de otro workspace). Configura una nueva."}
+         <div><button class="primary small" id="banner-config-key">Configurar API key</button></div>`
       : "Pide a un administrador que configure la API key de Anthropic.";
     banner.innerHTML = `<b>⚠ ${esc(st.message)}</b><div>${howTo}</div>
       <div class="small muted">El resto del panel (equipos, estado, usuarios y auditoría) funciona con normalidad.</div>`;
+    $("#banner-config-key")?.addEventListener("click", () => openAiKeyDialog("set"));
   }
   $("#chat-input").disabled = !agentReady;
   $("#chat-send").disabled = !agentReady || busy;
@@ -494,8 +492,10 @@ const AUDIT_LABELS = {
   "revision-programada": "Revisión de equipos", "revision-solicitada": "Revisión solicitada",
   "limite-gasto-cambiado": "Límite de gasto cambiado", "presupuesto-agotado": "Presupuesto agotado",
   "agente-credencial-invalida": "API key inválida",
+  "api-key-configurada": "API key configurada", "api-key-eliminada": "API key quitada",
+  "api-key-rechazada": "API key rechazada", "confirmacion-contraseña-fallida": "Confirmación de contraseña fallida",
 };
-const WARN = /^(config|egress|equipo-eliminado|usuario|mfa-restablecido|contraseña-restablecida|respaldo|cambio-no-autorizado|limite)/;
+const WARN = /^(config|egress|equipo-eliminado|usuario|mfa-restablecido|contraseña-restablecida|respaldo|cambio-no-autorizado|limite|api-key|confirmacion)/;
 
 async function loadAudit() {
   const [entries, check] = await Promise.all([api("/api/audit"), api("/api/audit/verify")]);
@@ -534,6 +534,7 @@ async function loadUsers() {
   const perUser = spend.per_user_today || {};
   roleList = data.roles;
   renderBudgets(spend);
+  loadAiSettings();
   $("#role-select").innerHTML = roleList.map((r) => `<option value="${r.id}">${esc(r.name)}</option>`).join("");
   $("#user-rows").innerHTML = data.users
     .map(
@@ -633,6 +634,70 @@ $("#user-form").addEventListener("submit", async (e) => {
     loadUsers();
   } catch (err) {
     e.target.querySelector(".error").textContent = err.message;
+  }
+});
+
+// ---------- API key de Anthropic (solo admin) ----------
+
+let aiKeyMode = "set"; // "set" = configurar/cambiar · "delete" = quitar la del panel
+
+async function loadAiSettings() {
+  if (!can("admin")) return;
+  let s;
+  try {
+    s = await api("/api/settings/anthropic");
+  } catch {
+    return;
+  }
+  const status = { ok: "✅ funcionando", invalid: "❌ rechazada por Anthropic", missing: "⚠ sin configurar" }[s.status] || s.status;
+  const source = s.source === "panel"
+    ? `configurada desde el panel: <code>${esc(s.panel.masked)}</code> (por ${esc(s.panel.updated_by)}, ${new Date(s.panel.updated_at).toLocaleString()})`
+    : s.source === "env" ? "tomada del archivo <code>.env</code> del servidor" : "no hay ninguna configurada";
+  $("#ai-key-status").innerHTML = `Estado: <b>${status}</b> · ${source} · modelo <code>${esc(me.model)}</code>`;
+  $("#ai-key-set").textContent = s.source === "none" ? "Configurar API key" : "Cambiar API key";
+  $("#ai-key-del").classList.toggle("hidden", s.source !== "panel");
+}
+
+function openAiKeyDialog(mode) {
+  aiKeyMode = mode;
+  const form = $("#ai-key-form");
+  form.reset();
+  form.querySelector(".error").textContent = "";
+  const del = mode === "delete";
+  $("#ai-key-title").textContent = del ? "Quitar la API key del panel" : "Configurar API key de Anthropic";
+  $("#ai-key-label").classList.toggle("hidden", del);
+  $("#ai-key-help").textContent = del
+    ? "NetAgent volverá a usar ANTHROPIC_API_KEY del archivo .env (si existe); si no, el agente quedará desactivado."
+    : "Créala en platform.claude.com, idealmente en un workspace dedicado a NetAgent con límite de gasto.";
+  form.api_key.required = !del;
+  $("#ai-key-submit").textContent = del ? "Quitar" : "Verificar y guardar";
+  $("#ai-key-dialog").showModal();
+}
+
+$("#ai-key-set").addEventListener("click", () => openAiKeyDialog("set"));
+$("#ai-key-del").addEventListener("click", () => openAiKeyDialog("delete"));
+
+$("#ai-key-form").addEventListener("submit", async (e) => {
+  e.preventDefault();
+  const f = Object.fromEntries(new FormData(e.target));
+  const btn = $("#ai-key-submit");
+  btn.disabled = true;
+  btn.textContent = aiKeyMode === "delete" ? "Quitando…" : "Verificando con Anthropic…";
+  try {
+    if (aiKeyMode === "delete") {
+      await api("/api/settings/anthropic", { method: "DELETE", body: JSON.stringify({ password: f.password }) });
+    } else {
+      await api("/api/settings/anthropic", { method: "PUT", body: JSON.stringify({ api_key: f.api_key, password: f.password }) });
+    }
+    e.target.reset(); // la key no queda en el formulario
+    $("#ai-key-dialog").close();
+    applyAgentStatus(await api("/api/agent/status"));
+    loadAiSettings();
+  } catch (err) {
+    e.target.querySelector(".error").textContent = err.message;
+  } finally {
+    btn.disabled = false;
+    btn.textContent = aiKeyMode === "delete" ? "Quitar" : "Verificar y guardar";
   }
 });
 

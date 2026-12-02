@@ -159,6 +159,29 @@ def test_10_budget_events_audited_and_admin_summary():
     assert "operator" in summary["role_limits"]
 
 
+def test_11_model_default_and_fallbacks_only_where_supported():
+    from app import config
+    assert config.MODEL == "claude-sonnet-5-5", "modelo por defecto: Sonnet 5.5"
+    usage.set_limit("user:carla", 100.0)
+    usage.set_limit("monthly", 100.0)
+    before = len(sent)
+    list(ChatSession("carla").chat("revisa"))
+    headers, body = sent[before]
+    assert body["model"] == "claude-sonnet-5-5" and body["fallbacks"] == "default", body.get("fallbacks")
+    assert "server-side-fallback-2026-07-01" in headers.get("anthropic-beta", "")
+    original = config.MODEL
+    config.MODEL = "claude-haiku-5-5"  # Haiku 5.5 no admite fallbacks: no deben enviarse
+    try:
+        before = len(sent)
+        list(ChatSession("carla").chat("revisa"))
+        headers, body = sent[before]
+        assert body["model"] == "claude-haiku-5-5" and "fallbacks" not in body, body.get("fallbacks")
+        assert "server-side-fallback" not in headers.get("anthropic-beta", "")
+        assert body["output_config"]["task_budget"]["type"] == "tokens", "Haiku 5.5 sí admite presupuesto por pregunta"
+    finally:
+        config.MODEL = original
+
+
 if __name__ == "__main__":
     import traceback
 

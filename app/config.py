@@ -8,7 +8,11 @@ from dotenv import load_dotenv
 
 load_dotenv()
 
-MODEL = os.getenv("MODEL", "claude-opus-5-5")
+# Sonnet 5.5: buen equilibrio costo/calidad para diagnóstico de red (la mitad de precio que Opus 5.5).
+# Opciones: claude-opus-5-5 (más capaz) | claude-sonnet-5-5 | claude-haiku-5-5 (mucho más barato, menos preciso)
+MODEL = os.getenv("MODEL", "claude-sonnet-5-5")
+# Modelos que admiten "fallbacks" del servidor (si el modelo rechaza una petición, se reintenta con otro).
+FALLBACK_MODELS = {"claude-fable-5-2", "claude-fable-5-1", "claude-opus-5-5", "claude-opus-5", "claude-sonnet-5-5"}
 EFFORT = os.getenv("EFFORT", "medium")  # low | medium | high | xhigh | max
 # A partir de cuántos tokens de contexto el servidor empieza a borrar salidas de herramientas viejas.
 CONTEXT_CLEAR_TRIGGER_TOKENS = int(os.getenv("CONTEXT_CLEAR_TRIGGER_TOKENS", "40000"))

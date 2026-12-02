@@ -140,7 +140,7 @@ if [ "$configure" = yes ]; then
     if [ -n "${ANTHROPIC_API_KEY+x}" ]; then  # definida (aunque sea vacía) = no preguntar
         api_key="$ANTHROPIC_API_KEY"
     else
-        read -r -s -p "  API key de Anthropic (Enter para omitir; puedes ponerla después en .env): " api_key </dev/tty; echo
+        read -r -s -p "  API key de Anthropic (Enter para omitir; puedes configurarla después desde el panel): " api_key </dev/tty; echo
     fi
     [[ "$api_key" != *"'"* ]] || fail "La API key no puede contener comillas simples."
 

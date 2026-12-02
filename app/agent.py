@@ -18,7 +18,7 @@ from pathlib import Path
 import anthropic
 from anthropic import beta_tool
 
-from app import approvals, config, db, devices, netstate, scheduler, usage
+from app import approvals, config, db, devices, netstate, scheduler, settings, usage
 from app import audit as audit_log
 from app.privacy import Redactor
 from app.tools import network, safety
@@ -128,8 +128,8 @@ MAX_STEPS_PER_TURN = 30
 _credential_problem: str | None = None  # "invalid" tras un 401 de la API; None si no se detectó problema
 
 
-def _has_credentials() -> bool:
-    """¿Hay alguna credencial que el SDK pueda usar? (API key, token, perfil de `ant auth login` o WIF)."""
+def _env_credentials() -> bool:
+    """¿Hay alguna credencial en el entorno que el SDK pueda usar? (API key, token, perfil `ant auth login`, WIF)."""
     env = lambda k: os.getenv(k, "").strip()  # noqa: E731
     if env("ANTHROPIC_API_KEY") or env("ANTHROPIC_AUTH_TOKEN") or env("ANTHROPIC_PROFILE"):
         return True
@@ -140,13 +140,34 @@ def _has_credentials() -> bool:
     return Path(os.path.expanduser("~/.config/anthropic")).is_dir()  # perfil guardado por `ant auth login`
 
 
+def credential_source() -> str:
+    """De dónde sale la credencial: 'panel' (cifrada, tiene prioridad), 'env' (.env) o 'none'."""
+    if settings.get_secret(settings.ANTHROPIC_KEY):
+        return "panel"
+    return "env" if _env_credentials() else "none"
+
+
+def anthropic_client() -> anthropic.Anthropic:
+    """Cliente de la API con la key del panel si existe; si no, el SDK usa la del entorno (.env)."""
+    key = settings.get_secret(settings.ANTHROPIC_KEY)
+    return anthropic.Anthropic(api_key=key) if key else anthropic.Anthropic()
+
+
 def agent_status() -> dict:
     """Estado del agente para el panel: ok | missing (sin credenciales) | invalid (la API rechazó la key)."""
-    if not _has_credentials():
-        return {"status": "missing", "message": "Agente sin configurar: falta la API key de Anthropic (ANTHROPIC_API_KEY)."}
+    source = credential_source()
+    if source == "none":
+        return {"status": "missing", "source": source,
+                "message": "Agente sin configurar: falta la API key de Anthropic."}
     if _credential_problem == "invalid":
-        return {"status": "invalid", "message": "La API key de Anthropic no es válida o fue revocada."}
-    return {"status": "ok", "message": ""}
+        return {"status": "invalid", "source": source, "message": "La API key de Anthropic no es válida o fue revocada."}
+    return {"status": "ok", "source": source, "message": ""}
+
+
+def reset_credential_problem() -> None:
+    """Tras configurar una key nueva desde el panel, se vuelve a intentar con ella."""
+    global _credential_problem
+    _credential_problem = None
 
 
 def _mark_credentials(problem: str | None) -> None:
@@ -399,10 +420,15 @@ class ChatSession:
         self.history.append({"role": "user", "content": self.redactor.redact(message)})
         try:
             usage.check(self.user)  # límite diario del usuario y mensual de la organización
-            client = anthropic.Anthropic()
+            client = anthropic_client()  # key del panel (cifrada) o, si no hay, la de .env
             output_config = {"effort": config.EFFORT}
-            # Si el modelo rechaza una petición por sus filtros de seguridad, el servidor reintenta con otro modelo.
-            betas = ["server-side-fallback-2026-07-01", "context-management-2025-06-27"]
+            betas = ["context-management-2025-06-27"]
+            extra = {}
+            if config.MODEL in config.FALLBACK_MODELS:
+                # Si el modelo rechaza una petición por sus filtros de seguridad, el servidor reintenta con otro.
+                # (No todos los modelos lo admiten: p. ej. Haiku 5.5 no, y enviarlo daría error.)
+                betas.append("server-side-fallback-2026-07-01")
+                extra["fallbacks"] = "default"
             budget = usage.task_budget_tokens(self.user, config.MODEL)
             if budget:
                 # Presupuesto por pregunta: el modelo sabe cuántos tokens le quedan y cierra con un resumen
@@ -419,7 +445,7 @@ class ChatSession:
                 cache_control={"type": "ephemeral"},
                 # Conversaciones largas: el SERVIDOR borra las salidas de herramientas viejas antes de que el
                 # modelo las lea (se pagan menos tokens). Se hace en el servidor y no editando el historial aquí,
-                # porque Opus 5.5 rechaza o descarta su razonamiento si el historial se modifica.
+                # porque los modelos actuales descartan su razonamiento si el historial se modifica.
                 context_management={"edits": [{
                     "type": "clear_tool_uses_20250919",
                     "trigger": {"type": "input_tokens", "value": config.CONTEXT_CLEAR_TRIGGER_TOKENS},
@@ -428,7 +454,7 @@ class ChatSession:
                     "exclude_tools": ["apply_config"],  # los cambios de configuración no se olvidan
                 }]},
                 betas=betas,
-                fallbacks="default",
+                **extra,
                 max_iterations=MAX_STEPS_PER_TURN,
                 # Sin "message thread": los threads no admiten la limpieza de contexto del servidor, y
                 # solo ahorran latencia, no dinero.
@@ -491,7 +517,7 @@ class ChatSession:
             _mark_credentials("invalid")
             self.events.put({"type": "agent_status", **agent_status()})
             self.events.put({"type": "error", "message": "La API key de Anthropic no es válida o fue revocada. "
-                                                         "Un administrador debe corregirla en .env y reiniciar NetAgent."})
+                                                         "Un administrador debe cambiarla en Usuarios → Agente de IA."})
         except anthropic.APIError as e:
             del self.history[turn_start:]
             self.events.put({"type": "error", "message": f"Error de la API de Claude: {e}"})
