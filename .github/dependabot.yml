@@ -9,6 +9,11 @@ updates:
   - package-ecosystem: docker       # digests de python y caddy (Dockerfile)
     directory: /
     schedule: { interval: weekly }
+    ignore:
+      # La versión de Python de la imagen debe coincidir con la de la CI y el archivo bloqueado (3.12).
+      # Se aceptan parches de seguridad y nuevos digests, pero no saltos a 3.13/3.14/3.15: esos se hacen a mano.
+      - dependency-name: python
+        update-types: ["version-update:semver-major", "version-update:semver-minor"]
   - package-ecosystem: docker-compose
     directory: /
     schedule: { interval: weekly }
