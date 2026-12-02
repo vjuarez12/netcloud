@@ -32,6 +32,27 @@ Un "mini NetCloud" que corre en un contenedor Docker, en cualquier VM o laptop. 
 
 ## Instalación en una VM (Ubuntu/Debian)
 
+**VM recomendada:** Ubuntu Server 24.04 LTS, 2 vCPU, 2 GB de RAM, 20 GB de disco, red en modo **puente**
+(bridge) y una **IP fija**, para que la VM esté en la misma red que tus equipos.
+
+### Instalación rápida (recomendada)
+
+```bash
+git clone https://github.com/vjuarez12/netcloud.git
+cd netcloud
+./scripts/install.sh
+```
+
+El script instala Docker si falta, te pregunta la IP del panel, el usuario y la contraseña del
+administrador (los valida con las mismas reglas que el panel), si trabajarás solo y, de forma opcional, la
+API key de Anthropic. Después crea la llave de cifrado, abre los puertos 80/443 en `ufw` si está activo,
+arranca todo y espera a que el panel responda por HTTPS. Se puede volver a ejecutar sin romper nada.
+
+Para una instalación desatendida, define antes `NETAGENT_HOST`, `ADMIN_USER`, `ADMIN_PASSWORD`,
+`FOUR_EYES` y, si quieres, `ANTHROPIC_API_KEY` como variables de entorno.
+
+### Instalación manual
+
 ```bash
 # 1. Instalar Docker (una sola vez)
 curl -fsSL https://get.docker.com | sudo sh
