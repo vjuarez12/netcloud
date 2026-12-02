@@ -5,6 +5,12 @@
 # instala la CA raíz en tu equipo (ver README). Si usas un dominio público con DNS real, puedes quitar
 # "tls internal" y Caddy obtendrá un certificado de Let's Encrypt automáticamente.
 
+{
+	# No intentar instalar la CA local dentro del propio contenedor (es de solo lectura a propósito);
+	# la CA se instala en TU equipo, no aquí.
+	skip_install_trust
+}
+
 {$NETAGENT_HOST} {
 	tls internal
 

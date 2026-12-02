@@ -13,9 +13,18 @@ EFFORT = os.getenv("EFFORT", "medium")  # low | medium | high | xhigh | max
 # A partir de cuántos tokens de contexto el servidor empieza a borrar salidas de herramientas viejas.
 CONTEXT_CLEAR_TRIGGER_TOKENS = int(os.getenv("CONTEXT_CLEAR_TRIGGER_TOKENS", "40000"))
 
-# Carpeta persistente: inventario, llave de cifrado y bitácora de auditoría.
+# Carpeta persistente: inventario cifrado, respaldos y bitácora de auditoría.
 DATA_DIR = Path(os.getenv("DATA_DIR", Path(__file__).resolve().parent.parent / "data"))
-DATA_DIR.mkdir(parents=True, exist_ok=True)
+try:
+    DATA_DIR.mkdir(parents=True, exist_ok=True)
+except OSError:
+    pass
+if not os.access(DATA_DIR, os.W_OK):
+    # Caso típico en Docker: ./data la creó Docker como root y el contenedor corre con uid 1000.
+    raise SystemExit(
+        f"❌ No se puede escribir en la carpeta de datos {DATA_DIR} (usuario actual uid {os.getuid() if hasattr(os, 'getuid') else '?'}). "
+        "En la VM ejecuta:  sudo chown -R 1000:1000 data  y luego:  docker compose restart netagent"
+    )
 
 # Acceso al panel web. ADMIN_USER/ADMIN_PASSWORD solo crean el PRIMER administrador (si no hay usuarios);
 # después los usuarios se administran desde el panel.

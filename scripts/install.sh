@@ -179,6 +179,14 @@ if [ "$(stat -c %u "$ROOT/secrets/netagent.key")" != "1000" ]; then
     "${SUDO[@]}" chown 1000:1000 "$ROOT/secrets/netagent.key"
     ok "Llave asignada al usuario del contenedor (uid 1000)"
 fi
+# Carpeta de datos (inventario, respaldos, auditoría). Si no existe, Docker la crearía como root y el
+# contenedor (uid 1000) no podría escribir en ella.
+mkdir -p "$ROOT/data" 2>/dev/null || "${SUDO[@]}" mkdir -p "$ROOT/data"
+if [ "$(stat -c %u "$ROOT/data")" != "1000" ]; then
+    "${SUDO[@]}" chown -R 1000:1000 "$ROOT/data"
+fi
+"${SUDO[@]}" chmod 700 "$ROOT/data"
+ok "Carpeta data/ lista para el contenedor (uid 1000, permisos 700)"
 
 # ---------- 4. Firewall ----------
 bold "4/5 Firewall"

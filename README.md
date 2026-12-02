@@ -339,6 +339,9 @@ pasarse del límite como mucho en una respuesta. Por eso la capa 1 es el respald
   [Costo y límites](#costo-y-límites-de-la-api-de-claude)).
 - No crees a mano las carpetas `caddy_data/` y `caddy_config/`: deja que Docker las cree. Caddy corre sin
   capacidades extra y necesita que esas carpetas sean suyas.
+- La carpeta `data/`, en cambio, debe pertenecer al usuario del contenedor (uid 1000). El instalador la crea
+  así. En una instalación manual, ejecuta `mkdir -p data && sudo chown 1000:1000 data` antes de
+  `docker compose up`. Si no, NetAgent se detiene con un mensaje que indica exactamente ese comando.
 
 Todos los hallazgos de la revisión de seguridad (altos, medios y mejoras opcionales) están corregidos.
 
