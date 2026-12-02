@@ -137,7 +137,7 @@ if [ "$configure" = yes ]; then
         four_eyes=false
     fi
 
-    if [ -n "${ANTHROPIC_API_KEY:-}" ]; then
+    if [ -n "${ANTHROPIC_API_KEY+x}" ]; then  # definida (aunque sea vacía) = no preguntar
         api_key="$ANTHROPIC_API_KEY"
     else
         read -r -s -p "  API key de Anthropic (Enter para omitir; puedes ponerla después en .env): " api_key </dev/tty; echo
@@ -200,6 +200,8 @@ fi
 # ---------- 5. Arranque ----------
 bold "5/5 Construyendo y arrancando (la primera vez tarda unos minutos)…"
 "${DOCKER[@]}" compose up -d --build
+# 'compose up' no reinicia Caddy si solo cambió el Caddyfile (es un archivo montado): se reinicia siempre.
+"${DOCKER[@]}" compose restart caddy >/dev/null
 
 echo "  Esperando a que el panel responda por HTTPS…"
 code=000
@@ -211,7 +213,11 @@ done
 if [ "$code" != "200" ]; then
     warn "El panel no respondió a tiempo (código $code). Estado y últimas líneas de los registros:"
     "${DOCKER[@]}" compose ps
-    "${DOCKER[@]}" compose logs --tail=40
+    "${DOCKER[@]}" compose logs --tail=25 netagent
+    "${DOCKER[@]}" compose logs --tail=15 caddy
+    warn "Diagnóstico de la conexión HTTPS:"
+    curl -skv --resolve "$host:443:127.0.0.1" -o /dev/null "https://$host/" 2>&1 \
+        | grep -iE "connected|alert|ssl|tls|HTTP/|refused|timed out" | head -12 | sed 's/^/    /' || true
     fail "Revisa los mensajes de arriba (los errores de configuración aparecen con ❌)."
 fi
 ok "Panel en línea"

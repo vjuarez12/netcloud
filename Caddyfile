@@ -9,6 +9,10 @@
 	# No intentar instalar la CA local dentro del propio contenedor (es de solo lectura a propósito);
 	# la CA se instala en TU equipo, no aquí.
 	skip_install_trust
+	# Al abrir el panel por IP (https://192.168.x.x) el navegador no envía el nombre del servidor (SNI).
+	# Sin esto, Caddy busca el certificado por la IP interna del contenedor (172.x), no lo encuentra y
+	# corta la conexión TLS.
+	default_sni {$NETAGENT_HOST}
 }
 
 {$NETAGENT_HOST} {

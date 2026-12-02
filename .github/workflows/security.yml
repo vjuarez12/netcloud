@@ -67,3 +67,35 @@ jobs:
           severity: CRITICAL,HIGH
           ignore-unfixed: true
           exit-code: "1"
+
+  # Prueba de punta a punta: instala con scripts/install.sh (modo desatendido) en un Ubuntu limpio,
+  # abre el panel POR IP como un usuario real (sin SNI) e inicia sesión. Detecta problemas que las pruebas
+  # unitarias no ven: permisos de data/, configuración de Caddy/TLS, arranque de los contenedores.
+  instalacion:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - name: Validar el Caddyfile
+        run: |
+          image=$(grep -oE 'caddy:[^ ]+' docker-compose.yml)
+          docker run --rm -e NETAGENT_HOST=192.0.2.10 -v "$PWD/Caddyfile:/etc/caddy/Caddyfile:ro" "$image" \
+            caddy validate --config /etc/caddy/Caddyfile --adapter caddyfile
+      - name: Instalar con scripts/install.sh (desatendido)
+        run: |
+          NETAGENT_HOST="$(hostname -I | awk '{print $1}')"
+          export NETAGENT_HOST ADMIN_USER=jefa ADMIN_PASSWORD='Ci-Prueba-Panel-2026!' FOUR_EYES=false ANTHROPIC_API_KEY=
+          echo "NETAGENT_HOST=$NETAGENT_HOST" >> "$GITHUB_ENV"
+          ./scripts/install.sh
+      - name: El panel responde por IP (sin SNI) y el login funciona
+        run: |
+          curl -sk -o /dev/null -w '%{http_code}\n' "https://$NETAGENT_HOST/" | grep -qx 200
+          stage=$(curl -sk -X POST "https://$NETAGENT_HOST/api/login" -H 'Content-Type: application/json' \
+                  -H 'X-NetAgent: 1' -d '{"username":"jefa","password":"Ci-Prueba-Panel-2026!"}' | python3 -c 'import sys,json; print(json.load(sys.stdin)["stage"])')
+          echo "etapa tras el login: $stage"
+          [ "$stage" = "mfa_setup" ]
+          # Sin la cabecera anti-CSRF debe rechazarse
+          curl -sk -o /dev/null -w '%{http_code}' -X POST "https://$NETAGENT_HOST/api/login" \
+               -H 'Content-Type: application/json' -d '{}' | grep -qx 403
+      - name: Registros si algo falla
+        if: failure()
+        run: docker compose logs --tail=80
