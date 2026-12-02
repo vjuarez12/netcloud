@@ -33,25 +33,57 @@ ask() { # ask "Pregunta" "valor por defecto" -> respuesta
 
 [ -f "$ROOT/docker-compose.yml" ] && [ -f "$ROOT/.env.example" ] \
     || fail "Ejecuta este script desde la carpeta del proyecto NetAgent (la que tiene docker-compose.yml)."
-[ "$(id -u)" -ne 0 ] || warn "Estás ejecutando como root. Es preferible un usuario normal con sudo."
-command -v python3 >/dev/null || fail "Falta python3 (viene con Ubuntu). Instálalo con: sudo apt install python3"
+# Funciona tanto con un usuario normal (usa sudo cuando hace falta) como con "sudo ./scripts/install.sh".
+if [ "$(id -u)" -eq 0 ]; then SUDO=(); else SUDO=(sudo); fi
+REAL_USER="${SUDO_USER:-$(id -un)}"  # el usuario que se agrega al grupo docker (no root)
 
 bold "NetAgent: instalación"
+
+apt_install() { # apt_install paquete... (silencioso; actualiza la lista de paquetes una sola vez)
+    if [ -z "${APT_UPDATED:-}" ]; then "${SUDO[@]}" apt-get update -qq; APT_UPDATED=1; fi
+    DEBIAN_FRONTEND=noninteractive "${SUDO[@]}" apt-get install -y -qq "$@" >/dev/null
+}
+
+# ---------- 0. Requisitos ----------
+missing=()
+for pkg in curl python3; do command -v "$pkg" >/dev/null 2>&1 || missing+=("$pkg"); done
+if [ "${#missing[@]}" -gt 0 ]; then
+    command -v apt-get >/dev/null || fail "Faltan ${missing[*]} y este sistema no usa apt. Instálalos y vuelve a ejecutar."
+    echo "  Instalando requisitos: ${missing[*]}…"
+    apt_install "${missing[@]}" ca-certificates
+    ok "Requisitos instalados"
+fi
 
 # ---------- 1. Docker ----------
 bold "1/5 Docker"
 if ! command -v docker >/dev/null 2>&1; then
     echo "  Instalando Docker (script oficial de get.docker.com)…"
-    curl -fsSL https://get.docker.com | sudo sh
-    sudo usermod -aG docker "$(id -un)" || true
-    ok "Docker instalado. Para usarlo sin sudo, cierra sesión y vuelve a entrar después de la instalación."
+    if curl -fsSL https://get.docker.com | "${SUDO[@]}" sh; then
+        ok "Docker instalado desde los repositorios oficiales de Docker"
+    else
+        # Versiones de Ubuntu muy nuevas pueden no estar soportadas todavía por get.docker.com:
+        # se usan los paquetes de Docker de la propia distribución.
+        warn "get.docker.com no soporta esta versión del sistema; se usan los paquetes de la distribución."
+        apt_install docker.io
+        apt_install docker-compose-v2 2>/dev/null || apt_install docker-compose-plugin 2>/dev/null || true
+        ok "Docker instalado desde los repositorios de la distribución"
+    fi
+    "${SUDO[@]}" systemctl enable --now docker >/dev/null 2>&1 || true
+    if [ "$REAL_USER" != "root" ]; then
+        "${SUDO[@]}" usermod -aG docker "$REAL_USER" || true
+        ok "Usuario $REAL_USER agregado al grupo docker (aplica al volver a iniciar sesión)"
+    fi
 else
     ok "Docker ya está instalado ($(docker --version | cut -d, -f1))"
 fi
 # En esta misma sesión el grupo "docker" todavía no aplica: si hace falta, se usa sudo.
-if docker info >/dev/null 2>&1; then DOCKER=(docker); else DOCKER=(sudo docker); fi
-"${DOCKER[@]}" compose version >/dev/null 2>&1 || fail "Falta el plugin 'docker compose'. Instálalo con: sudo apt install docker-compose-plugin"
-ok "docker compose disponible"
+if docker info >/dev/null 2>&1; then DOCKER=(docker); else DOCKER=("${SUDO[@]}" docker); fi
+if ! "${DOCKER[@]}" compose version >/dev/null 2>&1; then
+    echo "  Instalando el plugin 'docker compose'…"
+    apt_install docker-compose-v2 2>/dev/null || apt_install docker-compose-plugin 2>/dev/null || true
+fi
+"${DOCKER[@]}" compose version >/dev/null 2>&1 || fail "No se pudo instalar 'docker compose'. Instálalo con: sudo apt install docker-compose-v2"
+ok "docker compose disponible ($("${DOCKER[@]}" compose version --short 2>/dev/null || echo ok))"
 
 # ---------- 2. Configuración (.env) ----------
 bold "2/5 Configuración"
@@ -144,14 +176,14 @@ bold "3/5 Llave de cifrado"
 "$ROOT/scripts/init-secrets.sh" | sed 's/^/  /'
 # El contenedor corre con el uid 1000: debe poder leer la llave.
 if [ "$(stat -c %u "$ROOT/secrets/netagent.key")" != "1000" ]; then
-    sudo chown 1000:1000 "$ROOT/secrets/netagent.key"
+    "${SUDO[@]}" chown 1000:1000 "$ROOT/secrets/netagent.key"
     ok "Llave asignada al usuario del contenedor (uid 1000)"
 fi
 
 # ---------- 4. Firewall ----------
 bold "4/5 Firewall"
-if command -v ufw >/dev/null && sudo ufw status 2>/dev/null | grep -q "Status: active"; then
-    sudo ufw allow 80,443/tcp >/dev/null
+if command -v ufw >/dev/null && "${SUDO[@]}" ufw status 2>/dev/null | grep -q "Status: active"; then
+    "${SUDO[@]}" ufw allow 80,443/tcp >/dev/null
     ok "ufw: puertos 80 y 443 abiertos"
 else
     ok "ufw no está activo; no hay nada que abrir"
