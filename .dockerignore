@@ -11,3 +11,11 @@ secrets
 scripts
 .github
 requirements.in
+.env.*
+*.pem
+*.key
+*.crt
+*.cfg
+*.bak
+*.tar.gz
+entregables

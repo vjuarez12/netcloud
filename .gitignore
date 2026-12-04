@@ -1,8 +1,49 @@
+# Configuración y secretos (el repositorio es público: nada de esto debe subirse)
 .env
-.venv/
+.env.*
+!.env.example
+*.env
+secrets/
 data/
+*.pem
+*.key
+*.crt
+*.cer
+*.p12
+*.pfx
+*.ppk
+id_rsa*
+id_ecdsa*
+id_ed25519*
+known_hosts*
+
+# Configuraciones de equipos, bases de datos, respaldos y registros
+*.cfg
+*.conf
+*.enc
+*.db
+*.db-*
+*.sqlite*
+*.bak
+*.old
+*.tar
+*.tar.gz
+*.tgz
+*.zip
+*.log
+*.pcap
+*.pcapng
+
+# Laboratorios y documentos personales
+*.unl
+entregables/
+
+# Entorno local
+.venv/
 __pycache__/
 *.pyc
 caddy_data/
 caddy_config/
-secrets/
+.claude/
+.vscode/
+.idea/
