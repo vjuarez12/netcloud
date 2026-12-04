@@ -433,7 +433,7 @@ function approvalCard(a, { inChat = false } = {}) {
          <pre>${esc((a.lines || []).join("\n"))}</pre>
          <div class="muted small">${a.save ? "Se guardará la configuración (persistente tras reinicio)." : "No se guardará: se pierde al reiniciar el equipo."}
          Se hará un respaldo completo antes y después.</div>
-         <div class="small">${a.validation ? "🔎 Se verificará el estado antes y después (interfaces, vecinos OSPF/BGP, rutas)." : ""}
+         <div class="small">${a.validation ? "🔎 Se verificará el estado antes y después (interfaces, OSPF, EIGRP, BGP, MPLS y rutas, también por VRF). Tarda uno o dos minutos." : ""}
          ${a.revert ? `<br>↩ ${esc(a.revert)}` : ""}</div>`;
   const buttons = a.can_decide
     ? `<div class="buttons"><button class="approve" data-id="${esc(a.id)}">${a.kind === "egress" ? "Permitir" : "Aprobar y aplicar"}</button>

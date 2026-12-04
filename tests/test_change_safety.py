@@ -18,12 +18,13 @@ import tempfile
 from cryptography.fernet import Fernet
 
 os.environ.update({"DATA_DIR": tempfile.mkdtemp(), "SECRET_KEY": Fernet.generate_key().decode(),
-                   "SSH_HOST_KEY_POLICY": "tofu", "AUDIT_STDOUT": "false", "CHANGE_REVERT_MINUTES": "5", "CHANGE_READ_TIMEOUT": "8"})
+                   "SSH_HOST_KEY_POLICY": "tofu", "AUDIT_STDOUT": "false", "CHANGE_REVERT_MINUTES": "5", "CHANGE_READ_TIMEOUT": "8",
+                   "CHANGE_SETTLE_SECONDS": "1"})
 sys.path.insert(0, os.path.join(os.path.dirname(__file__), ".."))
 sys.path.insert(0, os.path.dirname(__file__))
 
 from app import audit, compliance, db, devices, scheduler  # noqa: E402
-from fakerouter import BASE_CONFIG, FakeRouter  # noqa: E402
+from fakerouter import BASE_CONFIG, PE_CONFIG, FakeRouter  # noqa: E402
 
 router = FakeRouter()
 db.init_db()
@@ -37,6 +38,8 @@ def reset():
     router.config, router.startup = list(BASE_CONFIG), list(BASE_CONFIG)
     router.archive_enabled, router.pending_revert = True, None
     router.commands_seen.clear()
+    router.applied_at.clear()
+    router.broken_after = None
 
 
 def test_01_successful_change_is_verified_and_confirmed():
@@ -46,14 +49,14 @@ def test_01_successful_change_is_verified_and_confirmed():
     assert "configure terminal revert timer 5" in router.commands_seen, router.commands_seen
     assert "configure confirm" in router.commands_seen and router.pending_revert is None
     assert " description Enlace-ISP" in router.config
-    assert "interfaces up: 2 → 2" in out and "OSPF neighbors (FULL): 1 → 1" in out
+    assert "interfaces up: 2 → 2" in out and "vecinos OSPF (FULL): 1 → 1" in out
 
 
 def test_02_regression_triggers_automatic_revert():
     reset()
     out = devices.apply_config("r1", ["no router ospf 1"], False, "ana")
     assert "REGRESIÓN DETECTADA" in out and "REVIRTIÓ" in out, out
-    assert "OSPF neighbors (FULL): lost 10.255.0.2" in out
+    assert "vecinos OSPF (FULL): perdido 10.255.0.2" in out
     assert "configure revert now" in router.commands_seen
     assert "router ospf 1" in router.config, "la configuración debe haber vuelto a la anterior"
     entry = next(e for e in audit.read() if e["device"] == "r1" and e["action"].startswith("config"))
@@ -63,11 +66,11 @@ def test_02_regression_triggers_automatic_revert():
 def test_03_expected_change_is_not_a_regression():
     reset()
     out = devices.apply_config("r1", ["interface GigabitEthernet0/1", " shutdown"], False, "ana")
-    assert "✅" in out and "Cambios esperados" in out and "lost GigabitEthernet0/1" in out, out
+    assert "✅" in out and "Cambios esperados" in out and "perdido GigabitEthernet0/1" in out, out
     assert "configure revert now" not in router.commands_seen
     reset()
     out = devices.apply_config("r1", ["router bgp 65001", " neighbor 203.0.113.1 shutdown"], False, "ana")
-    assert "✅" in out and "BGP neighbors: lost 203.0.113.1" in out, "apagar el vecino mencionado es esperado"
+    assert "✅" in out and "vecinos BGP: perdido 203.0.113.1" in out, "apagar el vecino mencionado es esperado"
 
 
 def test_04_without_archive_applies_with_warning():
@@ -140,6 +143,84 @@ def test_09_structured_output():
 def test_10_icmp_vs_ssh_status():
     st = devices.check_reachability([{"id": 1, "host": "127.0.0.1", "port": 1}])[1]
     assert st["online"] is False and st["icmp"] is True, st  # responde ping, puerto SSH cerrado
+
+
+def reset_pe():
+    """PE de una L3VPN: OSPF + LDP en el núcleo, EIGRP global y una VRF con EIGRP, BGP y rutas."""
+    reset()
+    router.config += PE_CONFIG
+    router.startup = list(router.config)
+
+
+def test_11_pe_baseline_measures_eigrp_mpls_and_vrf():
+    reset_pe()
+    out = devices.apply_config("r1", ["interface GigabitEthernet0/1", " description X"], False, "ana")
+    assert "✅" in out, out
+    for text in ("vecinos EIGRP: 2 → 2", "vecinos LDP (MPLS): 1 → 1", "vecinos BGP VPNv4: 1 → 1", "vecinos BGP: 2 → 2",
+                 "rutas VRF CLIENTE: 6 → 6"):
+        assert text in out, (text, out)
+
+
+def test_12_removing_route_target_empties_vrf_and_reverts():
+    reset_pe()
+    out = devices.apply_config("r1", ["vrf definition CLIENTE", " no route-target import 65001:1"], False, "ana")
+    assert "REVIRTIÓ" in out and "rutas VRF CLIENTE: bajaron de 6 a 0" in out, out
+    assert " route-target import 65001:1" in router.config
+
+
+def test_13_losing_global_eigrp_or_ldp_reverts():
+    for line, text in (("no router eigrp 100", "vecinos EIGRP: perdido 198.51.100.1 vía Gi0/1"),
+                       ("no mpls ldp router-id Loopback0", "vecinos LDP (MPLS): perdido 10.255.0.2")):
+        reset_pe()
+        out = devices.apply_config("r1", [line], False, "ana")
+        assert "REVIRTIÓ" in out and text in out, out
+
+
+def test_14_neighbor_that_drops_late_is_detected():
+    """El vecino OSPF sigue en FULL justo después del cambio y cae al vencer el dead timer."""
+    reset_pe()
+    out = devices.apply_config("r1", ["interface GigabitEthernet0/0", " ip ospf hello-interval 5"], False, "ana")
+    assert "REVIRTIÓ" in out and "vecinos OSPF (FULL): perdido 10.255.0.2" in out, out
+    assert " ip ospf hello-interval 5" not in router.config
+
+
+def test_15_session_that_recovers_is_not_reverted():
+    reset_pe()
+    out = devices.apply_config("r1", ["router bgp 65001", " neighbor 10.255.0.2 send-community both"], False, "ana")
+    assert "✅" in out and "REVIRTIÓ" not in out, out
+
+
+def test_16_requested_shutdown_explains_its_neighbors():
+    """Apagar una interfaz a propósito no debe revertirse porque caigan los vecinos que iban por ella."""
+    reset_pe()
+    out = devices.apply_config("r1", ["interface GigabitEthernet0/2", " shutdown"], False, "ana")
+    assert "✅" in out and "REVIRTIÓ" not in out, out
+    for text in ("perdido 172.16.1.2 vía Gi0/2 (VRF CLIENTE)", "vecinos BGP: perdido 172.16.1.2 (VRF CLIENTE)",
+                 "rutas VRF CLIENTE: bajaron de 6 a 0"):
+        assert text in out, (text, out)
+
+
+def test_17_regressed_change_is_never_saved():
+    reset_pe()
+    router.archive_enabled = False  # sin reversión automática
+    out = devices.apply_config("r1", ["no router eigrp 100"], True, "ana")
+    assert "REGRESIÓN DETECTADA y esta plataforma no revierte sola" in out, out
+    assert "router eigrp 100" in router.startup, "guardarla haría permanente la falla"
+
+
+def test_18_cannot_measure_again_is_not_success():
+    reset_pe()
+    router.broken_after = "show mpls ldp neighbor"
+    original = devices.netstate.READ_TIMEOUT
+    devices.netstate.READ_TIMEOUT = 3
+    try:
+        devices.apply_config("r1", ["interface GigabitEthernet0/1", " description Y"], False, "ana")
+        raise AssertionError("no poder verificar no puede darse por bueno")
+    except RuntimeError as e:
+        assert "volverá SOLO" in str(e), e
+        assert "configure confirm" not in router.commands_seen
+    finally:
+        devices.netstate.READ_TIMEOUT = original
 
 
 if __name__ == "__main__":

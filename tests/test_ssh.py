@@ -17,6 +17,7 @@ os.environ["DATA_DIR"] = tempfile.mkdtemp()
 os.environ["SECRET_KEY"] = Fernet.generate_key().decode()
 os.environ["SSH_HOST_KEY_POLICY"] = "tofu"
 os.environ["AUDIT_STDOUT"] = "false"
+os.environ["CHANGE_SETTLE_SECONDS"] = "0"
 sys.path.insert(0, os.path.join(os.path.dirname(__file__), ".."))
 sys.path.insert(0, os.path.dirname(__file__))
 

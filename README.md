@@ -173,7 +173,8 @@ queda abierto en la VM; bloquéalo con el firewall (`sudo ufw deny 8080`) para q
 Al aplicar un cambio aprobado, NetAgent sigue el procedimiento de un ingeniero cuidadoso:
 
 1. **Respaldo previo** cifrado. Si no se puede obtener, el cambio no se aplica.
-2. **Foto del estado**: interfaces up/up, vecinos OSPF en FULL, vecinos BGP establecidos y total de rutas.
+2. **Foto del estado**, en la tabla global y en cada VRF: interfaces up/up, vecinos OSPF (FULL), EIGRP y BGP,
+   sesiones LDP y vecinos VPNv4 (MPLS), y total de rutas.
 3. **Aplica con el mecanismo nativo de reversión** de cada plataforma:
 
    | Plataforma | Mecanismo | Si se pierde la conexión |
@@ -183,11 +184,18 @@ Al aplicar un cambio aprobado, NetAgent sigue el procedimiento de un ingeniero c
    | NX-OS | `checkpoint` + `rollback running-config checkpoint` | Se revierte si la verificación falla |
    | Otras | Respaldo previo (reversión manual) | — |
 
-4. **Nueva foto del estado y comparación.** Si algo que funcionaba dejó de funcionar y el cambio no lo
+4. **Espera la convergencia y toma otra foto.** Un vecino no cae al instante (OSPF tarda unos 40 s), así que
+   espera `CHANGE_SETTLE_SECONDS` (45 s). Si ve regresiones, espera una vez más por si el protocolo está
+   reconvergiendo. Por eso un cambio tarda uno o dos minutos. Si algo que funcionaba dejó de funcionar y el cambio no lo
    explica (por ejemplo, se perdió un vecino OSPF que el cambio no menciona), es una **regresión**: el
-   cambio se revierte de inmediato (`configure revert now` / `rollback`). Si el cambio sí lo explica (apagar
+   cambio se revierte (`configure revert now` / `rollback`) y nunca se guarda. Si el cambio sí lo explica (apagar
    la interfaz o el vecino que se nombra), se informa como **cambio esperado**.
 5. **Confirmación**, respaldo posterior y diff.
+
+**Qué no detecta:** una ACL, NAT o política mal escrita que no tire vecinos ni rutas; la caída de un BGP que
+depende del hold timer de 180 s; OSPF y EIGRP dentro de VRF en IOS-XR, y las VRF a partir de la número 20 en
+IOS/IOS-XE (en ese caso avisa). "Sin regresiones" significa que no se rompió lo que se mide, no que el problema
+original quedó resuelto.
 
 Para habilitar la reversión en IOS/IOS-XE, configura `archive` en el equipo (una sola vez):
 
@@ -214,6 +222,16 @@ Cada día a las `HEALTH_CHECK_HOUR` (02:00 UTC por defecto), y cuando un aprobad
 
 El estado de cada equipo en *Equipos* distingue **verde** (SSH OK), **amarillo** (responde ping pero no
 SSH: SSH caído o ACL en las VTY) y **rojo** (no responde).
+
+### Guías de diagnóstico
+
+El agente consulta guías propias antes de diagnosticar: qué comandos ejecutar y en qué orden, qué significa cada
+síntoma y los errores típicos. Hay diez: metodología general, capa 2, OSPF, EIGRP, BGP, redistribución, MPLS/VRF,
+DMVPN/IPsec, HSRP/VRRP/GLBP y plano de datos (ACL, NAT, MTU…). Solo se cargan cuando hacen falta, para no gastar
+tokens en cada pregunta.
+
+Son archivos de texto en `app/guides/`: puedes ajustarlas a tu red y reconstruir con
+`docker compose up -d --build`. Para agregar un tema, crea el archivo y añádelo a `TOPICS` en `app/runbooks.py`.
 
 ### Salidas estructuradas
 
@@ -387,6 +405,7 @@ python tests/test_auth.py       # usuarios, roles, MFA, sesiones, cuatro ojos y 
 python tests/test_budget.py     # límites de gasto de la API (diario por usuario y mensual)
 python tests/test_agent_status.py # sin API key, API key inválida (401) y API key válida
 python tests/test_change_safety.py # verificación y reversión automática, cambios externos/sin guardar, cumplimiento
+python tests/test_troubleshooting.py # guías de diagnóstico y lectura del estado en IOS, NX-OS, IOS-XR y Junos
 python tests/test_settings.py    # API key desde el panel: solo admin, verificación, cifrado, prioridad sobre .env
 ```
 
@@ -411,6 +430,7 @@ Si descubres un formato de configuración que se filtra, agrégalo primero a `te
 | `TASK_BUDGET_TOKENS` | `60000` | Tokens máximos por pregunta (mínimo 20 000) |
 | `CONTEXT_CLEAR_TRIGGER_TOKENS` | `40000` | A partir de cuántos tokens se borran las salidas de herramientas antiguas |
 | `CHANGE_REVERT_MINUTES` | `5` | Minutos del revert timer / commit confirmed al aplicar un cambio |
+| `CHANGE_SETTLE_SECONDS` | `45` | Espera antes de verificar un cambio (máximo: la cuarta parte del temporizador de reversión) |
 | `HEALTH_CHECK_HOUR` | `2` | Hora (UTC) de la revisión diaria de salud y cumplimiento. `-1` = desactivada |
 | `BACKUP_RETENTION_DAYS` | `90` | Días que se conservan los respaldos programados (los de cambios, siempre) |
 | `COOKIE_SECURE` | `true` | Ponlo en `false` solo para desarrollo local sin HTTPS |
@@ -449,7 +469,8 @@ app/
   static/         ← panel web (HTML/CSS/JS sin dependencias externas)
 tests/            ← pruebas del filtro de privacidad, controles de seguridad y SSH (router falso)
   usage.py        ← gasto estimado, aciertos de caché, límites por usuario/rol/mes y presupuesto por pregunta
-  netstate.py     ← foto del estado (interfaces, OSPF, BGP, rutas) y detección de regresiones
+  netstate.py     ← foto del estado (interfaces, OSPF, EIGRP, BGP, MPLS, VRF, rutas) y detección de regresiones
+  runbooks.py     ← guías de diagnóstico que el agente consulta (textos en guides/)
   compliance.py   ← reglas de endurecimiento por plataforma
   scheduler.py    ← revisión diaria: respaldos, cambios externos, cambios sin guardar, cumplimiento
 scripts/init-secrets.sh ← crea la llave de cifrado en secrets/ (fuera de data/)

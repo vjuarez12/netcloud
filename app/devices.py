@@ -118,10 +118,26 @@ def _pipe_rule(vendor: str) -> re.Pattern | None:
     return _PIPE_RULES["generic-show"]
 
 
+def _split_pipes(vendor: str, cmd: str) -> list[str]:
+    """Separa el comando de sus modificadores "|", sin confundirlos con la alternancia de una expresión (A|B).
+
+    - Entre comillas ("OSPF|BGP") la barra es texto en todas las plataformas.
+    - Sin comillas solo se acepta en IOS/IOS-XE/ASA, pegada a ambos lados y detrás de include/exclude/begin/section:
+      ahí todo lo que sigue es la expresión. En NX-OS y Junos sería otra tubería, así que se valida como tal.
+    """
+    if '\\' not in cmd:  # con barras invertidas el equipo podría cerrar las comillas en otro sitio
+        cmd = re.sub(r'"[^"]*"', lambda m: m.group(0).replace("|", "\0"), cmd)
+    if vendor in ("cisco_ios", "cisco_xe", "cisco_asa"):
+        m = re.match(r"^([^|]*\|\s*(?:" + _abbrev("include", "exclude", "begin", "section") + r")\s+)(.*)$", cmd, re.I)
+        if m:
+            cmd = m.group(1) + re.sub(r"(?<=\S)\|(?=\S)", "\0", m.group(2))
+    return [part.replace("\0", "|") for part in cmd.split("|")]
+
+
 def validate_read_only(vendor: str, command: str) -> None:
     family = VENDORS[vendor][1]
     cmd = command.strip()
-    base, *pipes = cmd.split("|")
+    base, *pipes = _split_pipes(vendor, cmd)
     base = base.strip()
 
     def reject(why: str = ""):
@@ -274,6 +290,10 @@ def run_show_commands(name: str, commands: list[str], user: str, structured: boo
 REVERT_MINUTES = int(os.getenv("CHANGE_REVERT_MINUTES", "5"))
 # Cuánto esperar la respuesta del equipo al aplicar configuración (segundos)
 CONFIG_READ_TIMEOUT = int(os.getenv("CHANGE_READ_TIMEOUT", "120"))
+# Espera antes de verificar. Un vecino no cae al instante: EIGRP tarda 15 s y OSPF 40 s con los timers normales
+# (BGP, 180 s, no se alcanza a cubrir). Si tras la espera hay regresiones, se espera una vez más por si el
+# protocolo está reconvergiendo. Nunca usa más de la mitad del temporizador de reversión.
+CHANGE_SETTLE_SECONDS = min(int(os.getenv("CHANGE_SETTLE_SECONDS", "45")), REVERT_MINUTES * 60 // 4)
 # Mecanismo nativo de reversión por plataforma:
 #   "revert_timer"      IOS / IOS-XE: configure terminal revert timer N + configure confirm (requiere 'archive')
 #   "commit_confirmed"  Junos / IOS-XR: commit confirmed N + commit
@@ -325,15 +345,25 @@ def _confirm(conn, mode: str, checkpoint: str) -> str:
     return ""
 
 
+def _verify_change(conn, vendor: str, before: dict, lines: list[str], running: str) -> dict:
+    """Espera la convergencia, vuelve a medir y compara. Con regresiones, da una segunda oportunidad."""
+    time.sleep(CHANGE_SETTLE_SECONDS)
+    report = netstate.compare(before, netstate.snapshot(conn, vendor, before), lines, running)
+    if report["regressions"]:
+        time.sleep(CHANGE_SETTLE_SECONDS)
+        report = netstate.compare(before, netstate.snapshot(conn, vendor, before), lines, running)
+    return report
+
+
 def apply_config(name: str, lines: list[str], save: bool, user: str, audit_lines: list[str] | None = None,
                  approved_by: str = "") -> str:
     """Aplica un cambio como lo haría un ingeniero cuidadoso:
 
     1. Respaldo previo cifrado (sin él, NO se aplica nada).
-    2. Foto del estado: interfaces up, vecinos OSPF/BGP, cantidad de rutas.
+    2. Foto del estado: interfaces, vecinos OSPF/EIGRP/BGP/VPNv4/LDP y rutas, también por VRF.
     3. Aplica con el mecanismo nativo de reversión (revert timer / commit confirmed / checkpoint).
-    4. Nueva foto del estado y comparación. Si algo que funcionaba dejó de funcionar y el cambio no lo
-       explica -> REVIERTE de inmediato. Si todo está bien -> confirma.
+    4. Espera la convergencia, toma otra foto y compara. Si algo que funcionaba dejó de funcionar y el cambio
+       no lo explica -> REVIERTE. Si todo está bien -> confirma.
     5. Respaldo posterior y diff.
     Si la conexión se pierde a mitad (p. ej. el cambio cortó el acceso), el equipo revierte solo al vencer
     el temporizador.
@@ -345,8 +375,8 @@ def apply_config(name: str, lines: list[str], save: bool, user: str, audit_lines
     backup_cmd = BACKUP_COMMANDS[vendor]
     mode = REVERT_MODE.get(vendor)
     checkpoint = f"netagent_{secrets.token_hex(4)}"
-    backup_id, timer_armed, notes = None, False, []
-    report = {"regressions": [], "expected": [], "summary": [], "checked": []}
+    backup_id, timer_armed, armed_at, applied, notes = None, False, 0.0, False, []
+    report = {"regressions": [], "expected": [], "summary": [], "checked": [], "notes": []}
     rolled_back = False
     try:
         with _connect(device) as conn:
@@ -374,13 +404,13 @@ def apply_config(name: str, lines: list[str], save: bool, user: str, audit_lines
             if mode == "checkpoint":
                 conn.send_command(f"checkpoint {checkpoint}", read_timeout=CONFIG_READ_TIMEOUT)
             if mode == "revert_timer":
-                timer_armed = True  # el temporizador se arma en el equipo al entrar a configuración
+                timer_armed, armed_at = True, time.monotonic()  # se arma en el equipo al entrar a configuración
                 out = conn.send_config_set(lines, read_timeout=CONFIG_READ_TIMEOUT,
                                            config_mode_command=f"configure terminal revert timer {REVERT_MINUTES}")
             elif mode == "commit_confirmed":
                 out = conn.send_config_set(lines, read_timeout=CONFIG_READ_TIMEOUT, exit_config_mode=False)
                 delay = REVERT_MINUTES if vendor == "juniper_junos" else REVERT_MINUTES * 60  # Junos: min, XR: s
-                timer_armed = True  # el commit confirmed arma la reversión en el equipo
+                timer_armed, armed_at = True, time.monotonic()  # el commit confirmed arma la reversión en el equipo
                 out += "\n" + conn.commit(confirm=True, confirm_delay=delay)
                 conn.exit_config_mode()
             else:
@@ -388,16 +418,18 @@ def apply_config(name: str, lines: list[str], save: bool, user: str, audit_lines
                 if commit_needed:
                     out += "\n" + conn.commit()
             # 4) Verificación
+            applied = True
             if state_before:
-                state_after = netstate.snapshot(conn, vendor)
-                report = netstate.compare(state_before, state_after, lines)
+                report = _verify_change(conn, vendor, state_before, lines, before)
+            if timer_armed and time.monotonic() - armed_at > REVERT_MINUTES * 60 - 20:
+                raise RuntimeError("La verificación tardó más que el temporizador de reversión. Sube CHANGE_REVERT_MINUTES.")
             if report["regressions"] and mode:
                 out += "\n" + _revert_now(conn, mode, checkpoint)
                 rolled_back = True
             elif mode:
                 out += "\n" + _confirm(conn, mode, checkpoint)
             timer_armed = False
-            if save and not commit_needed and not rolled_back:
+            if save and not commit_needed and not report["regressions"]:  # nunca guardar un cambio con regresión
                 out += "\n" + conn.save_config()
             # 5) Respaldo posterior
             after = conn.send_command(backup_cmd, read_timeout=180)
@@ -408,6 +440,9 @@ def apply_config(name: str, lines: list[str], save: bool, user: str, audit_lines
         if timer_armed:
             msg += (f" ⚠ El cambio quedó sin confirmar: el equipo volverá SOLO a la configuración anterior en "
                     f"{REVERT_MINUTES} minutos (reversión automática).")
+        elif applied:
+            msg += (" ⚠ El cambio YA SE APLICÓ, pero no se pudo completar la verificación. Revisa el equipo y, si hace "
+                    "falta, revierte con el respaldo previo.")
         audit_log.record(user, "config", device["name"], logged, False, detail, backup=backup_id,
                          approved_by=approved_by or None)
         raise RuntimeError(msg + (f" Respaldo previo: {backup_id}" if backup_id else "")) from e
@@ -435,6 +470,7 @@ def apply_config(name: str, lines: list[str], save: bool, user: str, audit_lines
         *(["Cambios esperados: " + "; ".join(report["expected"])] if report["expected"] else []),
         *(["Estado antes → después: " + "; ".join(report["summary"])] if report["summary"] else []),
         *notes,
+        *report["notes"],
         f"--- Cambios en la configuración ---\n{diff}",
         f"--- Salida del equipo ---\n{out.strip()}",
     ]
