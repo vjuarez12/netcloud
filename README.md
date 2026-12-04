@@ -32,7 +32,7 @@ Un "mini NetCloud" que corre en un contenedor Docker, en cualquier VM o laptop. 
 
 ## Instalación en una VM (Ubuntu/Debian)
 
-**VM recomendada:** Ubuntu Server 24.04 LTS, 2 vCPU, 2 GB de RAM, 20 GB de disco, red en modo **puente**
+**VM recomendada:** Ubuntu Server 26.04 LTS, 2 vCPU, 2 GB de RAM, 20 GB de disco, red en modo **puente**
 (bridge) y una **IP fija**, para que la VM esté en la misma red que tus equipos.
 
 ### Instalación rápida (recomendada)
