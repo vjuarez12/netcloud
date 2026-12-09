@@ -1,8 +1,8 @@
 # Dependencias directas de NetAgent. NO instales desde este archivo en producción:
 # requirements.txt es el archivo "bloqueado" (versiones exactas + hashes) que se genera con:
 #   uv pip compile requirements.in --universal --python-version 3.12 --generate-hashes -o requirements.txt
-anthropic>=2.16.0
-fastapi>=0.115
+anthropic>=2.17.0
+fastapi>=0.165.2
 uvicorn[standard]
 itsdangerous
 netmiko>=4.4
